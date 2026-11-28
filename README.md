@@ -1,6 +1,6 @@
 # libamis
 
-[![test](https://github.com/rossiniscarface/libamis/actions/workflows/test.yml/badge.svg?event=push)](https://github.com/rossiniscarface/libamis/actions/workflows/test.yml)
+[![test](https://github.com/openmeter-at/libamis/actions/workflows/test.yml/badge.svg?event=push)](https://github.com/openmeter-at/libamis/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Reader core for the **Siemens AMIS smart meter** (TD-3511 / TD-3512) used by **Netz Oberösterreich** (Upper
@@ -158,7 +158,7 @@ again (search mode).
 
 ## Integration
 
-- **PlatformIO:** `lib_deps = https://github.com/rossiniscarface/libamis.git#v0.4.0` (see `library.json`).
+- **PlatformIO:** `lib_deps = https://github.com/openmeter-at/libamis.git#v0.4.0` (see `library.json`).
   Set `LIBAMIS_MAX_FRAME` / `LIBAMIS_NO_STATS` in `build_flags`, never with `#define` in a source file: a
   mismatch fails to link.
 - **Arduino IDE:** copy the folder to `libraries/`, `#include <amis.h>`; examples in

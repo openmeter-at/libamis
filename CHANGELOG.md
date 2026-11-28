@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Other
+
+- The repository moved to the GitHub organization `openmeter-at`: <https://github.com/openmeter-at/libamis>.
+  The old URL redirects. `library.json`, `library.properties` and the README point to the new one.
+
 ### New
 
 - `IecReader::set_repeat_fast_ack()` (experimental, default off): a refused acknowledgement is repeated with the
