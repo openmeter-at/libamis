@@ -221,6 +221,6 @@ Measured with a RAM trace on a reader at a real meter; it differs from the manua
 - Netz OÖ: *Technische Spezifikation AMIS-Zähler Kundenschnittstelle*, 2021-11-05 (German)
 - Siemens: *AMIS TD-351x Benutzerhandbuch*, D23-510-1.02, 2008-12-04 (German; chapter 5.2 is the IEC 62056-21
   service interface, chapter 6 is about the M-Bus extension module, not the customer interface; e.g. in the repository
-  [mgerhard74/amis_smartmeter_reader](https://github.com/mgerhard74/amis_smartmeter_reader) under `Docs/`)
+  [openmeter-at/amis_smartmeter_reader](https://github.com/openmeter-at/amis_smartmeter_reader) under `Docs/`)
 - EN 13757-2/-3 (M-Bus), OMS Specification Vol. 2 Issue 3.0.1, IEC 62056-21
 - FIPS-197 (AES), NIST SP 800-38A (CBC test vectors)

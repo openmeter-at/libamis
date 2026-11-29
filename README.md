@@ -23,8 +23,8 @@ counters of `stats()` (44 bytes per `Reader`). Builds for **ESP8266**, **ESP32**
 C6, …), other microcontrollers and the PC.
 
 **Status:** version 0.4.0. Tested on the PC (including the example telegram from the Netz OÖ specification) and
-built for ESP8266, ESP32, ESP32-S3, ESP32-C3 and ESP32-C6. On an ESP8266 it runs inside a
-[fork of the ESP8266 firmware](https://github.com/rossiniscarface/amis_smartmeter_reader/tree/libamis), checked
+built for ESP8266, ESP32, ESP32-S3, ESP32-C3 and ESP32-C6. On an ESP8266 it runs inside the
+[ESP8266 firmware](https://github.com/openmeter-at/amis_smartmeter_reader) (since version 1.7.1), checked
 against a simulated meter and **tested at a real TD-3511**: M-Bus values, serial number and the billing data set. Protocol details: [docs/protocol.md](docs/protocol.md), changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Usage
@@ -210,7 +210,7 @@ public [Netz OÖ specification of the AMIS customer interface](https://www.netzo
 AMIS projects; the AES implementation is independent, and `tools/gen_sbox.py` derives the S-boxes from their
 mathematical definition.
 
-Related projects: [mgerhard74/amis_smartmeter_reader](https://github.com/mgerhard74/amis_smartmeter_reader)
+Related projects: [openmeter-at/amis_smartmeter_reader](https://github.com/openmeter-at/amis_smartmeter_reader)
 (ESP8266 firmware, GPL-2.0), [andyboeh/esphome-amis](https://github.com/andyboeh/esphome-amis) (ESPHome),
 [vzlogger](https://github.com/volkszaehler/vzlogger) (Linux, GPL-3.0).
 
