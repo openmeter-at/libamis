@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 – 2026-12-05
 
 ### Other
 
@@ -12,7 +12,7 @@
 - `IecReader::set_repeat_fast_ack()` (experimental, default off): a refused acknowledgement is repeated with the
   fast baud rate code too. A real TD-351x always refuses the first acknowledgement, so without it a readout never
   runs faster than 300 Bd there. At a TD-3511 the meter switched to 19200 Bd on the repeated acknowledgement, but
-  a simple reading head (phototransistor with a slow transistor stage) passed no usable data at that rate.
+  no usable data arrived at that rate; the cause is not confirmed yet (a slow reading head is one possibility).
 
 ### Fixes
 
