@@ -2,7 +2,7 @@
 // libamis - portable reader core for the Siemens AMIS smart meter (Netz Oberoesterreich).
 #pragma once
 
-#define LIBAMIS_VERSION "0.4.1"
+#define LIBAMIS_VERSION "0.5.0"
 
 #include "amis_aes128.h"
 #include "amis_reader.h"
