@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Changed (breaking)
+
+- `IecReader::serial_number()` now always returns the identification from `/SAT6<identification>`. Up to 0.4.1
+  it preferred register 0.0.0 of the billing data set after a `Mode::kReadout` and assumed both hold the same
+  number. That is wrong: on a real TD-3511, 0.0.0 is a different number (a device address), while the
+  identification is the meter number. **What changes for you:** after a billing readout `serial_number()` no
+  longer switches to the 0.0.0 value, so it is the same after `kIdentOnly` and `kReadout`. If you stored or
+  displayed the 0.0.0 value as the serial number, read it from `device_address()` instead.
+
+### New
+
+- `IecReader::device_address()`: register 0.0.0 from the billing data set, empty if there was none (e.g. after
+  `Mode::kIdentOnly`).
+
+### Deprecated
+
+- `IecReader::serial_from_data()` always returns `false` now (`serial_number()` never comes from 0.0.0) and is
+  marked `[[deprecated]]`; check `device_address()[0] != 0` to see whether the data set contained 0.0.0. It
+  will be removed in a later release.
+
 ## 0.4.1 – 2026-12-05
 
 ### Other

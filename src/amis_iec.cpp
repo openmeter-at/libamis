@@ -118,7 +118,7 @@ uint8_t IecReader::begin(Mode mode, uint32_t now_ms) {
   truncated_lines_ = 0;
   lines_in_block_ = 0;
   verified_ = false;
-  serial_[0] = 0;
+  device_address_[0] = 0;
   memset(&line_, 0, sizeof(line_));
   len_ = 0;
   baud_ = 300;
@@ -196,9 +196,9 @@ uint8_t IecReader::handle_data_line_() {
     char *close2 = strchr(close + 2, ')');
     if (close2) copy_trim(line_.extra, sizeof(line_.extra), close + 2, static_cast<size_t>(close2 - close - 2));
   }
-  if (strcmp(line_.obis, "0.0.0") == 0) {  // device address = serial number
-    strncpy(serial_, line_.value, sizeof(serial_) - 1);
-    serial_[sizeof(serial_) - 1] = 0;
+  if (strcmp(line_.obis, "0.0.0") == 0) {  // device address (not the meter number on a TD-3511)
+    strncpy(device_address_, line_.value, sizeof(device_address_) - 1);
+    device_address_[sizeof(device_address_) - 1] = 0;
   }
   return kLine;
 }
