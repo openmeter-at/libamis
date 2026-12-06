@@ -103,7 +103,7 @@ struct Reading {
 
   // From the M-Bus header: the secondary address of the reading head (terminal device), fixed by Netz OOe
   // 2.4.2.6 and the same for every meter. It is NOT the meter number: that only comes from the IEC
-  // identification or register 0.0.0 of the billing data set (IecReader).
+  // identification (IecReader::serial_number()).
   uint32_t header_id = 0;       // identification number (BCD, as sent; 0 on the AMIS)
   uint16_t manufacturer = 0;    // manufacturer code (0x4C2D = "SAM" on the AMIS)
   uint8_t version = 0;          // 0x01 on the AMIS

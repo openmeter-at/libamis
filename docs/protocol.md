@@ -64,8 +64,8 @@ or commands from the M-Bus slave are not allowed and are discarded by the M-Bus 
 
 Bytes 7–14 are the secondary address of the **reading head** (terminal device), not of the meter: Netz OÖ
 fixes them for every terminal device (section 2.4.2.6). So `Reading::header_id` is always 0 on a real AMIS. The
-meter number only comes from the IEC identification (`/SAT6<identification>`, Siemens manual 5.2.7) or from
-register 0.0.0 of the billing data set, see `IecReader`.
+meter number only comes from the IEC identification (`/SAT6<identification>`, Siemens manual 5.2.7), see
+`IecReader`. Register 0.0.0 of the billing data set is a different number, see below.
 
 Configuration word (OMS): bits 8–12 = security mode (**5** = AES-128-CBC), bits 4–7 = number of encrypted
 blocks (**5**).
@@ -153,8 +153,7 @@ interface. It neither allows nor forbids an IEC 62056-21 readout by the customer
 class (`amis::IecReader`), use at your own responsibility. While it runs, the customer interface (M-Bus) pauses.
 
 - Always starts at **300 baud, 7E1**.
-- Request `/?` [device address] `!` CR LF. The device address is the serial number; without an address every
-  meter answers. The optical port normally runs at the “web” baud rate and only switches to IEC 62056-21 with
+- Request `/?` [device address] `!` CR LF. Without an address every meter answers. The optical port normally runs at the “web” baud rate and only switches to IEC 62056-21 with
   the first received character, so the request has to be **repeated** (manual 5.2.12.2). The manual says to wait
   1500–2200 ms before repeating (5.2.4); libamis waits 5 s and sends it up to 4 times (see below why).
 - Identification `/XXXZ<identification>` CR LF: XXX = “SAT”, Z = baud rate code (TD-351x always reports
@@ -173,9 +172,14 @@ class (`amis::IecReader`), use at your own responsibility. While it runs, the cu
 - After a readout the port stays at 300 baud for 15 s before it returns to the web baud rate (5.2.12.5); the
   inactivity timeout is 10 s instead of the 60–120 s of the standard (5.2.13.1).
 - Data lines: `OBIS(value*unit)` and optionally `(timestamp)`. The billing data set contains among others
-  F.F, 0.0.0 (serial number), 1.128.0, 1.8.0–1.8.6 and 2.8.0–2.8.6 with previous periods (`.Vw`), 1.6.0/2.6.0
+  F.F, 0.0.0 (device address, see below), 1.128.0, 1.8.0–1.8.6 and 2.8.0–2.8.6 with previous periods (`.Vw`), 1.6.0/2.6.0
   (maximum demand), 3.8.1/4.8.1, 1.7.0–4.7.0, voltages/currents/angles (32.7, 52.7, 72.7, 31.7, 51.7, 71.7,
   81.7.x), frequency 14.7 and C.x status registers.
+- **Meter number vs. 0.0.0:** on a real TD-3511 (checked 2026-12-06) register 0.0.0 did **not** hold the meter
+  number: it was a different number (a device address). The identification from `/SAT6<identification>`
+  was the meter number. Up to libamis 0.4.1 `IecReader::serial_number()` preferred 0.0.0 on the assumption that
+  both are the same; now it always returns the identification and 0.0.0 is `IecReader::device_address()`.
+
 ### Behaviour of a real TD-3511 (Netz OÖ, captured 2026-11-24)
 
 Measured with a RAM trace on a reader at a real meter; it differs from the manual in several points:

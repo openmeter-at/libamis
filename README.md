@@ -93,8 +93,8 @@ callback in another task (Arduino-ESP32 `onReceiveError()`) should only set a fl
 | `present` | which fields were in the frame (`kTime` also for a time the meter flags invalid: check `time.valid`) | |
 | `header_id`, `manufacturer`, `version`, `medium` | M-Bus header: address of the **reading head**, the same for every AMIS (Netz OÖ 2.4.2.6) | |
 
-The meter number is **not** in the M-Bus frame (`header_id` is 0). It only comes from the IEC identification or
-register 0.0.0 of the billing data set (see `IecReader` below).
+The meter number is **not** in the M-Bus frame (`header_id` is 0). It only comes from the IEC identification
+(`IecReader::serial_number()`, see below).
 
 More: `online(now_ms)`, `stats()` (frames, acknowledgements, errors), `last_plaintext()` (for debugging).
 
@@ -109,8 +109,8 @@ More: `online(now_ms)`, `stats()` (frames, acknowledgements, errors), `last_plai
 `amis::IecReader` only reads in mode C and never programs anything. Two variants:
 
 - `Mode::kIdentOnly`: send `/?!`, receive the identification (manufacturer “SAT” and the identification, per
-  the manual the part number; at a TD-351x the same number as the serial number 0.0.0), then break. Takes about 10–15 s at a real meter (it only answers after it has left the M-Bus session).
-- `Mode::kReadout`: complete billing data set (among others 0.0.0 serial number, tariff registers 1.8.1–1.8.6,
+  the manual the part number; on a real TD-3511 it is the meter number), then break. Takes about 10–15 s at a real meter (it only answers after it has left the M-Bus session).
+- `Mode::kReadout`: complete billing data set (among others 0.0.0 device address, tariff registers 1.8.1–1.8.6,
   1.6.0/2.6.0 quarter-hour maximum demand current and previous periods, voltages/currents 32.7/31.7 …,
   historic values). By default everything runs at 300 baud and takes about 7 min. The meter only switches
   to a faster rate if the acknowledgement repeats the code from its identification (TD-351x: “6” = 19200),
@@ -127,9 +127,10 @@ the time until the data starts; while data arrives, the readout only ends if no 
 line longer than 95 characters is cut off (`raw_line_truncated()`, `truncated_lines()`), the readout goes on.
 Lines are provisional until `kDone`: with STX the block check character comes at the end (`kFailed` with
 `Error::kBcc`: discard the lines), and the TD-351x sends the data without STX, so there is no check at all then;
-`verified()` tells whether the block was checked. `serial_from_data()` tells whether `serial_number()` came from
-0.0.0 or falls back to the identification. `abort()` stops at once without sending anything: switch back to
-9600 8E1 and call `reader.reset()` yourself.
+`verified()` tells whether the block was checked. `serial_number()` is always the identification (the meter
+number). Register 0.0.0 is a different number on a real TD-3511 and is available as `device_address()` (empty
+without a billing readout); `serial_from_data()` is deprecated and always false. `abort()` stops at once
+without sending anything: switch back to 9600 8E1 and call `reader.reset()` yourself.
 If a cumulation (end of a billing period) falls into the readout, the historic value numbers of the tariff
 registers can be inconsistent (manual 5.2.12.3): read again in that case. Details: [docs/protocol.md](docs/protocol.md).
 
@@ -148,7 +149,7 @@ void handle(uint8_t a) {
   if (a & amis::IecReader::kRawLine)   keep_raw(iec.raw_line());       // line as received (also "!")
   if (a & (amis::IecReader::kDone | amis::IecReader::kFailed)) {
     uart_config(9600, 8E1); reader.reset();                            // back to M-Bus
-    // kDone: use the kept lines; iec.serial_number(), iec.identification(), iec.verified(); kFailed: iec.error()
+    // kDone: use the kept lines; iec.serial_number(), iec.device_address(), iec.verified(); kFailed: iec.error()
   }
 }
 ```

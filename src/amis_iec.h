@@ -133,10 +133,15 @@ class IecReader {
   const char *identification() const { return ident_; }
   // Error code of an error telegram from the meter, e.g. "ER0007" (manual 5.2.11), else empty
   const char *meter_error() const { return meter_error_; }
-  // Serial number: 0.0.0 from the data set (device address = serial number), else the identification (on the
-  // TD-351x it holds the same number, but it is not guaranteed); serial_from_data() tells which one it is
-  const char *serial_number() const { return serial_[0] ? serial_ : ident_; }
-  bool serial_from_data() const { return serial_[0] != 0; }
+  // Meter (serial) number: the identification. Register 0.0.0 of the billing data set is NOT the same number on
+  // a real TD-3511 (it held a different device address there), so it is only available as device_address().
+  const char *serial_number() const { return ident_; }
+  // Register 0.0.0 (device address) from the billing data set, empty if the data set had none (or kIdentOnly)
+  const char *device_address() const { return device_address_; }
+  // Up to 0.4.1 serial_number() preferred 0.0.0; now it is always the identification, so this is always false.
+  // Use device_address() to get 0.0.0.
+  [[deprecated("serial_number() is always the identification; use device_address() for register 0.0.0")]]
+  bool serial_from_data() const { return false; }
 
   static uint32_t baud_for_char(char z);
 
@@ -194,7 +199,7 @@ class IecReader {
   char manufacturer_[4] = {0};
   char ident_z_ = 0;
   char ident_[33] = {0};
-  char serial_[33] = {0};
+  char device_address_[33] = {0};
   IecLine line_;
 };
 

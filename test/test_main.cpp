@@ -300,7 +300,8 @@ static void test_iec() {
   CHECK(lines == 4 && saw_160 && saw_180);
   CHECK(raw_lines == 5 && saw_raw_160 && saw_raw_end);
   CHECK(r.push(bcc, t++) == amis::IecReader::kDone && !r.active());
-  CHECK(strcmp(r.serial_number(), "12345678") == 0);
+  CHECK(strcmp(r.device_address(), "12345678") == 0);
+  CHECK(strcmp(r.serial_number(), "AMIS2351102623000045") == 0);  // identification, not 0.0.0
 
   // Wrong block check character
   amis::IecReader r2;
@@ -329,7 +330,7 @@ static void test_iec() {
   tx = r3.tx(&n);
   const uint8_t brk[5] = {0x01, 'B', '0', 0x03, 'B' ^ '0' ^ 0x03};
   CHECK(n == 5 && memcmp(tx, brk, 5) == 0);
-  CHECK(strcmp(r3.serial_number(), "123456789") == 0);
+  CHECK(strcmp(r3.serial_number(), "123456789") == 0 && r3.device_address()[0] == 0);
 
   // Meter does not answer
   amis::IecReader r4;
@@ -423,13 +424,14 @@ static void test_iec() {
     t = t_ack + 8000;
     r9.push(0x02, t++);  // (test 1: with STX)
     int raw = 0;
-    const char *data = "F.F(00000000)\r\n0.0.0(003080207)(00-00-00 00:00)\r\n\x03";
+    const char *data = "F.F(00000000)\r\n0.0.0(001234567)(00-00-00 00:00)\r\n\x03";
     uint8_t bcc9 = 0;
     for (const char *p = data; *p; p++) {
       bcc9 ^= static_cast<uint8_t>(*p);
       if (r9.push(static_cast<uint8_t>(*p), t++) & amis::IecReader::kRawLine) raw++;
     }
-    CHECK(raw == 2 && r9.push(bcc9, t++) == amis::IecReader::kDone && !strcmp(r9.serial_number(), "003080207"));
+    CHECK(raw == 2 && r9.push(bcc9, t++) == amis::IecReader::kDone && !strcmp(r9.device_address(), "001234567"));
+    CHECK(!strcmp(r9.serial_number(), "TEST000000000001"));  // 0.0.0 differs from the identification
   }
   // As captured on a real TD-3511: after the repeated acknowledgement the data comes WITHOUT STX,
   // starting with "F.F(", ending with ETX and a byte that is no valid BCC for that block
@@ -447,7 +449,7 @@ static void test_iec() {
     t = t_ack + 7500;
     int raw = 0;
     bool saw_ff = false;
-    for (const char *p = "F.F(00000000)\r\n0.0.0(003080207)(00-00-00 00:00)\r\n\x03"; *p; p++) {
+    for (const char *p = "F.F(00000000)\r\n0.0.0(001234567)(00-00-00 00:00)\r\n\x03"; *p; p++) {
       if (r11.push(static_cast<uint8_t>(*p), t++) & amis::IecReader::kRawLine) {
         raw++;
         if (!strcmp(r11.raw_line(), "F.F(00000000)")) saw_ff = true;
@@ -580,7 +582,8 @@ static void test_iec() {
   r7.push(0x02, t++);
   iec_feed(r7, "0.0.0(42)\r\n!\r\n\x03", &t);
   CHECK(r7.poll(t + 1000) == 0 && r7.active());
-  CHECK(r7.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r7.serial_number(), "42"));
+  CHECK(r7.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r7.device_address(), "42") &&
+        !strcmp(r7.serial_number(), "X"));
 }
 
 // Feeds s with ms_per_char per character and polls after every character, like a main loop does.
@@ -679,7 +682,7 @@ static void test_iec_030() {
     all = iec_feed(r, rest, &t);
     CHECK((all & amis::IecReader::kLine) && !r.raw_line_truncated());
     CHECK(r.push(bcc, t++) == amis::IecReader::kDone);
-    CHECK(r.truncated_lines() == 1 && !strcmp(r.serial_number(), "42"));
+    CHECK(r.truncated_lines() == 1 && !strcmp(r.device_address(), "42"));
   }
   // A2: begin() during a running readout leaves it running; the readout then completes normally
   {
@@ -695,7 +698,7 @@ static void test_iec_030() {
     CHECK(r.poll(t) == amis::IecReader::kSend);
     r.push(0x02, t++);
     iec_feed(r, "0.0.0(42)\r\n!\r\n\x03", &t);
-    CHECK(r.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r.serial_number(), "42"));
+    CHECK(r.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r.device_address(), "42"));
   }
 
   // A1: billing data set at 300 Bd with default settings (total timeout 120 s): about 400 s of data
@@ -938,9 +941,9 @@ static void test_iec_040() {
     amis::IecReader r;
     uint32_t t = 0;
     iec_start_readout(r, &t);
-    const uint8_t a = iec_block(r, "0.0.0(TEST000000000001)\r\n1.8.0(001234.567*kWh)\r\n!\r\n", &t);
-    CHECK((a & amis::IecReader::kDone) && r.verified() && r.serial_from_data());
-    CHECK(strcmp(r.serial_number(), "TEST000000000001") == 0);
+    const uint8_t a = iec_block(r, "0.0.0(000000099)\r\n1.8.0(001234.567*kWh)\r\n!\r\n", &t);
+    CHECK((a & amis::IecReader::kDone) && r.verified() && !strcmp(r.device_address(), "000000099"));
+    CHECK(strcmp(r.serial_number(), "TEST000000000001") == 0);  // identification, not 0.0.0
     // without STX after the repeated acknowledgement (real TD-351x): done, but not verified
     amis::IecReader r2;
     t = 0;
@@ -950,8 +953,8 @@ static void test_iec_040() {
     r2.poll(t);  // repeated acknowledgement
     uint8_t b = iec_feed(r2, "1.8.0(001234.567*kWh)\r\n!\r\n\x03", &t);
     b |= r2.push('X', t++);
-    CHECK((b & amis::IecReader::kDone) && !r2.verified() && !r2.serial_from_data());
-    CHECK(strcmp(r2.serial_number(), "TEST000000000001") == 0);  // falls back to the identification
+    CHECK((b & amis::IecReader::kDone) && !r2.verified() && r2.device_address()[0] == 0);
+    CHECK(strcmp(r2.serial_number(), "TEST000000000001") == 0);
   }
   // R19: without acknowledgement an error telegram ends the readout, nothing is sent again
   {
