@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.6.0 – not released yet
+
+### Changed
+
+- `IecReader::set_max_baud_char()` is now an upper limit: the acknowledgement asks for the meter's own code or
+  this value, whichever is lower. Up to 0.5.0 a value below the meter's code meant 300 Bd, because the Siemens
+  manual says the meter only switches if Z equals its own code. A real TD-3511 (reports `6`) also accepted
+  `ACK 0 5 0` and sent the billing data set at 9600 Bd in 33 s. **What changes for you:** only if you set a
+  value between `'0'` and the meter's code (e.g. `'5'` for a TD-351x): the readout now runs at that rate instead
+  of 300 Bd.
+
+### New
+
+- `IecReader::set_baud_fallback()` (default off) and `set_fallback_pause_ms()`: if nothing readable arrives at
+  the fast rate before the first data line, the reader ends the session with a break at that rate and starts
+  over, acknowledging with the next lower rate (above 9600 Bd → 9600 Bd → 300 Bd). An ESP8266 AMIS reading head
+  received 9600 but not 19200 Bd from a real TD-3511.
+- `IecReader::data_baud_char()`: the rate code the data was acknowledged with, and `fallbacks()`.
+- `IecReader::manufacturer_number()` (the identification, e.g. `3511C01200123456` = G23-511-C.01/200-123456 on
+  the rating plate) and `inventory_number()` (register 0.0.0, e.g. `000123456` = “INV.NR.” of the grid operator,
+  which the legend on the meter calls “Serialnummer”). Checked against the front plate of a real TD-3511.
+- `LIBAMIS_VERSION_NUM` (`amis.h`): the version as a number for `#if` checks, e.g. `600` for 0.6.0.
+
+### Deprecated
+
+- `IecReader::serial_number()` (ambiguous on this meter; it stays the identification, use `manufacturer_number()`)
+  and `device_address()` (use `inventory_number()`). Both still work and give a compiler warning.
+
+### Fixed
+
+- `IecReader` with `set_repeat_fast_ack(true)`: a real TD-3511 refuses `ACK 0 6 0` with `ER0007` **at 19200 Bd**
+  (it has switched already), so the repetition at 300 Bd was ignored and the fast readout always ended with a
+  timeout. A refusal that arrives as a readable error telegram at the fast rate is now repeated at the fast rate
+  (`kSend` without `kSetSerial`); after silence or noise the next repetition goes back to 300 Bd as before.
+  Tested at a real TD-3511: billing data set in 26 s instead of about 7 min.
+- `IecReader::verified()`: a refused block with a good block check character (e.g. `ER0007`) no longer marks
+  the data that follows without STX as verified.
+
 ## 0.5.0 – 2026-12-06
 
 ### Changed (breaking)

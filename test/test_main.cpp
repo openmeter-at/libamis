@@ -300,8 +300,8 @@ static void test_iec() {
   CHECK(lines == 4 && saw_160 && saw_180);
   CHECK(raw_lines == 5 && saw_raw_160 && saw_raw_end);
   CHECK(r.push(bcc, t++) == amis::IecReader::kDone && !r.active());
-  CHECK(strcmp(r.device_address(), "12345678") == 0);
-  CHECK(strcmp(r.serial_number(), "AMIS2351102623000045") == 0);  // identification, not 0.0.0
+  CHECK(strcmp(r.inventory_number(), "12345678") == 0);
+  CHECK(strcmp(r.manufacturer_number(), "AMIS2351102623000045") == 0);  // identification, not 0.0.0
 
   // Wrong block check character
   amis::IecReader r2;
@@ -330,7 +330,7 @@ static void test_iec() {
   tx = r3.tx(&n);
   const uint8_t brk[5] = {0x01, 'B', '0', 0x03, 'B' ^ '0' ^ 0x03};
   CHECK(n == 5 && memcmp(tx, brk, 5) == 0);
-  CHECK(strcmp(r3.serial_number(), "123456789") == 0 && r3.device_address()[0] == 0);
+  CHECK(strcmp(r3.manufacturer_number(), "123456789") == 0 && r3.inventory_number()[0] == 0);
 
   // Meter does not answer
   amis::IecReader r4;
@@ -361,18 +361,34 @@ static void test_iec() {
   CHECK(strcmp(r4b.identification(), "ABC") == 0);
 
   // Default baud rate: the meter reports '6' but the default max is '0' -> "ACK 0 0 0", stays at 300 Bd.
-  // Something in between (e.g. '5') would never be used: the meter only switches if Z matches.
-  const char maxzs[2] = {'\0', '5'};
-  for (char maxz : maxzs) {
+  {
     amis::IecReader r5;
     t = 0;
-    if (maxz) r5.set_max_baud_char(maxz);
     r5.begin(amis::IecReader::Mode::kReadout, t);
     iec_feed(r5, "/SAT6X\r\n", &t);
     t += 800;
     a = r5.poll(t);
     tx = r5.tx(&n);
     CHECK(a == amis::IecReader::kSend && r5.baud() == 300 && n == 6 && memcmp(tx, "\x06" "000\r\n", 6) == 0);
+    CHECK(r5.data_baud_char() == '0');
+  }
+  // A limit below the meter's code is used as it is (a real TD-3511 reporting '6' accepted '5'); a limit above
+  // it gives the meter's code
+  {
+    const char lim[3] = {'5', '6', '9'};
+    const char want[3] = {'5', '6', '6'};
+    for (int k = 0; k < 3; k++) {
+      amis::IecReader r5;
+      t = 0;
+      r5.set_max_baud_char(lim[k]);
+      r5.begin(amis::IecReader::Mode::kReadout, t);
+      iec_feed(r5, "/SAT6X\r\n", &t);
+      t += 800;
+      a = r5.poll(t);
+      tx = r5.tx(&n);
+      CHECK(a == (amis::IecReader::kSend | amis::IecReader::kSetSerial) && n == 6 && tx[2] == want[k] &&
+            r5.baud() == amis::IecReader::baud_for_char(want[k]) && r5.data_baud_char() == want[k]);
+    }
   }
 
   // Error telegram from the meter: STX (ER0007) ETX BCC, without CR LF before ETX
@@ -430,8 +446,8 @@ static void test_iec() {
       bcc9 ^= static_cast<uint8_t>(*p);
       if (r9.push(static_cast<uint8_t>(*p), t++) & amis::IecReader::kRawLine) raw++;
     }
-    CHECK(raw == 2 && r9.push(bcc9, t++) == amis::IecReader::kDone && !strcmp(r9.device_address(), "001234567"));
-    CHECK(!strcmp(r9.serial_number(), "TEST000000000001"));  // 0.0.0 differs from the identification
+    CHECK(raw == 2 && r9.push(bcc9, t++) == amis::IecReader::kDone && !strcmp(r9.inventory_number(), "001234567"));
+    CHECK(!strcmp(r9.manufacturer_number(), "TEST000000000001"));  // 0.0.0 differs from the identification
   }
   // As captured on a real TD-3511: after the repeated acknowledgement the data comes WITHOUT STX,
   // starting with "F.F(", ending with ETX and a byte that is no valid BCC for that block
@@ -582,8 +598,8 @@ static void test_iec() {
   r7.push(0x02, t++);
   iec_feed(r7, "0.0.0(42)\r\n!\r\n\x03", &t);
   CHECK(r7.poll(t + 1000) == 0 && r7.active());
-  CHECK(r7.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r7.device_address(), "42") &&
-        !strcmp(r7.serial_number(), "X"));
+  CHECK(r7.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r7.inventory_number(), "42") &&
+        !strcmp(r7.manufacturer_number(), "X"));
 }
 
 // Feeds s with ms_per_char per character and polls after every character, like a main loop does.
@@ -682,7 +698,7 @@ static void test_iec_030() {
     all = iec_feed(r, rest, &t);
     CHECK((all & amis::IecReader::kLine) && !r.raw_line_truncated());
     CHECK(r.push(bcc, t++) == amis::IecReader::kDone);
-    CHECK(r.truncated_lines() == 1 && !strcmp(r.device_address(), "42"));
+    CHECK(r.truncated_lines() == 1 && !strcmp(r.inventory_number(), "42"));
   }
   // A2: begin() during a running readout leaves it running; the readout then completes normally
   {
@@ -698,7 +714,7 @@ static void test_iec_030() {
     CHECK(r.poll(t) == amis::IecReader::kSend);
     r.push(0x02, t++);
     iec_feed(r, "0.0.0(42)\r\n!\r\n\x03", &t);
-    CHECK(r.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r.device_address(), "42"));
+    CHECK(r.poll(t + 2100) == amis::IecReader::kDone && !strcmp(r.inventory_number(), "42"));
   }
 
   // A1: billing data set at 300 Bd with default settings (total timeout 120 s): about 400 s of data
@@ -942,8 +958,8 @@ static void test_iec_040() {
     uint32_t t = 0;
     iec_start_readout(r, &t);
     const uint8_t a = iec_block(r, "0.0.0(000000099)\r\n1.8.0(001234.567*kWh)\r\n!\r\n", &t);
-    CHECK((a & amis::IecReader::kDone) && r.verified() && !strcmp(r.device_address(), "000000099"));
-    CHECK(strcmp(r.serial_number(), "TEST000000000001") == 0);  // identification, not 0.0.0
+    CHECK((a & amis::IecReader::kDone) && r.verified() && !strcmp(r.inventory_number(), "000000099"));
+    CHECK(strcmp(r.manufacturer_number(), "TEST000000000001") == 0);  // identification, not 0.0.0
     // without STX after the repeated acknowledgement (real TD-351x): done, but not verified
     amis::IecReader r2;
     t = 0;
@@ -953,8 +969,8 @@ static void test_iec_040() {
     r2.poll(t);  // repeated acknowledgement
     uint8_t b = iec_feed(r2, "1.8.0(001234.567*kWh)\r\n!\r\n\x03", &t);
     b |= r2.push('X', t++);
-    CHECK((b & amis::IecReader::kDone) && !r2.verified() && r2.device_address()[0] == 0);
-    CHECK(strcmp(r2.serial_number(), "TEST000000000001") == 0);
+    CHECK((b & amis::IecReader::kDone) && !r2.verified() && r2.inventory_number()[0] == 0);
+    CHECK(strcmp(r2.manufacturer_number(), "TEST000000000001") == 0);
   }
   // R19: without acknowledgement an error telegram ends the readout, nothing is sent again
   {
@@ -1049,6 +1065,66 @@ static void test_iec_040() {
     t += 2;
     a = iec_block(r, "1.8.0(001234.567*kWh)\r\n!\r\n", &t);
     CHECK((a & amis::IecReader::kDone) && r.verified());
+  }
+  // A real TD-3511 refuses ACK 0 6 0 with ER0007 at 19200 Bd (seen with a faster reading head, once with a block
+  // check character that did not fit): the meter has switched, so the repetition is sent at 19200 Bd, without
+  // kSetSerial. The data then follows at 19200 Bd without STX. Without repeat_fast_ack it goes back to 300 Bd.
+  for (int good = 0; good < 2; good++) {
+    for (int fast = 0; fast < 2; fast++) {
+      amis::IecReader r;
+      r.set_max_baud_char('6');
+      r.set_repeat_fast_ack(fast != 0);
+      uint32_t t = 0;
+      r.begin(amis::IecReader::Mode::kReadout, t);
+      r.poll(t);
+      iec_feed(r, "/SAT6TEST000000000001\r\n", &t);
+      t += 800;
+      uint8_t a = r.poll(t);
+      CHECK(a == (amis::IecReader::kSend | amis::IecReader::kSetSerial) && r.baud() == 19200);
+      const uint32_t ack = t;
+      t += 50;
+      a = iec_block(r, "ER0007", &t, good != 0);
+      CHECK(!(a & amis::IecReader::kFailed) && r.active());
+      a = r.poll(ack + 6900);
+      CHECK(a == 0);  // repeated after ack_retry_ms
+      a = r.poll(ack + 7100);
+      size_t n = 0;
+      const uint8_t *tx = r.tx(&n);
+      if (fast) {
+        CHECK(a == amis::IecReader::kSend && r.baud() == 19200 && tx[2] == '6');
+      } else {
+        CHECK(a == amis::IecReader::kSetSerial && r.baud() == 300);
+        a = r.poll(ack + 7101);
+        tx = r.tx(&n);
+        CHECK(a == amis::IecReader::kSend && r.baud() == 300 && tx[2] == '0');
+      }
+      t = ack + 7300;
+      a = iec_feed(r, "F.F(00000000)\r\n1.8.0(001234.567*kWh)\r\n\x03", &t);
+      t += 2100;
+      a |= r.poll(t);
+      CHECK((a & amis::IecReader::kDone) && !r.verified());
+    }
+  }
+  // ... and if the meter stays silent after the repetition at 19200 Bd, the next one is sent at 300 Bd again
+  {
+    amis::IecReader r;
+    r.set_max_baud_char('6');
+    r.set_repeat_fast_ack(true);
+    uint32_t t = 0;
+    r.begin(amis::IecReader::Mode::kReadout, t);
+    r.poll(t);
+    iec_feed(r, "/SAT6TEST000000000001\r\n", &t);
+    t += 800;
+    r.poll(t);
+    const uint32_t ack = t;
+    t += 50;
+    iec_block(r, "ER0007", &t);
+    uint8_t a = r.poll(ack + 7100);
+    CHECK(a == amis::IecReader::kSend && r.baud() == 19200);
+    a = r.poll(ack + 14300);
+    CHECK(a == amis::IecReader::kSetSerial && r.baud() == 300);
+    a = r.poll(ack + 14301);
+    CHECK(a == (amis::IecReader::kSend | amis::IecReader::kSetSerial) && r.baud() == 19200);
   }
   // A refusal sent at 300 Bd seen at 19200 Bd: a few garbage bytes, one like STX, then silence -> repeat
   {
@@ -1316,6 +1392,181 @@ static void test_reader_040() {
   }
 }
 
+// The old names still work (deprecated): serial_number() = identification, device_address() = 0.0.0
+static void test_old_names() {
+  amis::IecReader r;
+  uint32_t t = 0;
+  r.begin(amis::IecReader::Mode::kReadout, t);
+  r.poll(t);
+  iec_feed(r, "/SAT63511C01200123456\r\n", &t);
+  t += 800;
+  r.poll(t);
+  r.push(0x02, t++);
+  iec_feed(r, "0.0.0(000123456)\r\n0.0.1(G23-511-C.01/200-123456)\r\n!\r\n\x03", &t);
+  CHECK(r.poll(t + 2100) == amis::IecReader::kDone);
+  CHECK(!strcmp(r.manufacturer_number(), "3511C01200123456") && !strcmp(r.inventory_number(), "000123456"));
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  CHECK(r.serial_number() == r.manufacturer_number() && r.device_address() == r.inventory_number());
+  CHECK(!r.serial_from_data());
+#pragma GCC diagnostic pop
+}
+
+// LIBAMIS_VERSION and LIBAMIS_VERSION_NUM must say the same
+static void test_version() {
+  int ma = -1, mi = -1, pa = -1;
+  CHECK(sscanf(LIBAMIS_VERSION, "%d.%d.%d", &ma, &mi, &pa) == 3);
+  CHECK(ma * 10000 + mi * 100 + pa == LIBAMIS_VERSION_NUM);
+}
+
+// set_baud_fallback(): 19200 -> 9600 -> 300 Bd when the head cannot receive the fast rate
+static void test_iec_fallback() {
+  using R = amis::IecReader;
+  size_t n = 0;
+  const uint8_t kBreak[5] = {0x01, 'B', '0', 0x03, static_cast<uint8_t>('B' ^ '0' ^ 0x03)};
+  // Up to the acknowledgement of one session; returns the time of the acknowledgement
+  auto ident_and_ack = [&](R &r, uint32_t *t, uint8_t want_act, char want_z) {
+    iec_feed(r, "/SAT6TEST000000000001\r\n", t);
+    *t += 800;
+    const uint8_t a = r.poll(*t);
+    const uint8_t *tx = r.tx(&n);
+    CHECK(a == want_act && n == 6 && tx[0] == 0x06 && tx[2] == want_z && r.data_baud_char() == want_z);
+    return *t;
+  };
+  // Noise at the fast rate as an ESP8266 head received ER0007 at 19200 Bd from a real TD-3511
+  const uint8_t kNoise[9] = {0x00, 0x00, 0x00, 0x20, 0x20, 0x20, 0x26, 0x02, 0x02};
+
+  // ESP8266 case: noise at 19200 -> break at 19200, new session, 9600 works (ER0007 readable, repeat at 9600)
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.set_repeat_fast_ack(true);
+    r.set_baud_fallback(true);
+    r.begin(R::Mode::kReadout, t);
+    CHECK(r.poll(t) == R::kSend);
+    ident_and_ack(r, &t, R::kSend | R::kSetSerial, '6');
+    CHECK(r.baud() == 19200);
+    uint8_t all = 0;
+    for (uint8_t b : kNoise) all |= r.push(b, t++);
+    CHECK(all == 0);
+    uint8_t a = r.poll(t + 2100);  // silence after the noise
+    const uint8_t *tx = r.tx(&n);
+    CHECK(a == (R::kSend | R::kSetSerial) && n == 5 && memcmp(tx, kBreak, 5) == 0 && r.baud() == 300);
+    CHECK(r.active() && r.fallbacks() == 1);
+    t += 2100;
+    CHECK(r.push('x', t) == 0);           // late noise during the pause is ignored
+    CHECK(r.poll(t + 1900) == R::kNone);  // pause (default 2000 ms)
+    t += 2001;
+    CHECK(r.poll(t) == R::kSend);
+    tx = r.tx(&n);
+    CHECK(n == 5 && memcmp(tx, "/?!\r\n", 5) == 0 && r.baud() == 300);
+    const uint32_t t_ack = ident_and_ack(r, &t, R::kSend | R::kSetSerial, '5');
+    CHECK(r.baud() == 9600);
+    r.push(0x02, t++);
+    iec_feed(r, "ER0007\x03\x13", &t);  // readable at 9600: repeated at 9600, no fallback
+    CHECK(r.poll(t_ack + 7100) == R::kSend && r.baud() == 9600 && r.fallbacks() == 1);
+    t = t_ack + 7200;
+    iec_feed(r, "F.F(00000000)\r\n1.8.0(1*kWh)\r\n\x03", &t);
+    CHECK(r.push(0x55, t++) == R::kDone && r.data_baud_char() == '5' && r.fallbacks() == 1);
+  }
+
+  // Noise at 19200 and at 9600 -> last session at 300 Bd (ACK 0 0 0, no UART switch)
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.set_baud_fallback(true);
+    r.set_fallback_pause_ms(500);
+    r.begin(R::Mode::kReadout, t);
+    r.poll(t);
+    const char zs[2] = {'6', '5'};
+    for (char z : zs) {
+      ident_and_ack(r, &t, R::kSend | R::kSetSerial, z);
+      for (uint8_t b : kNoise) r.push(b, t++);
+      t += 2100;
+      CHECK(r.poll(t) == (R::kSend | R::kSetSerial) && r.baud() == 300);
+      t += 501;
+      CHECK(r.poll(t) == R::kSend);
+    }
+    CHECK(r.fallbacks() == 2);
+    ident_and_ack(r, &t, R::kSend, '0');
+    CHECK(r.baud() == 300);
+  }
+
+  // Silence at the fast rate (nothing at all after the acknowledgement): fallback when the repetition is due
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.set_baud_fallback(true);
+    r.begin(R::Mode::kReadout, t);
+    r.poll(t);
+    const uint32_t t_ack = ident_and_ack(r, &t, R::kSend | R::kSetSerial, '6');
+    CHECK(r.poll(t_ack + 7100) == (R::kSend | R::kSetSerial) && r.fallbacks() == 1);
+    const uint8_t *tx = r.tx(&n);
+    CHECK(n == 5 && memcmp(tx, kBreak, 5) == 0);
+  }
+
+  // A readable refusal at the fast rate is repeated there (XIAO case), no fallback
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.set_repeat_fast_ack(true);
+    r.set_baud_fallback(true);
+    r.begin(R::Mode::kReadout, t);
+    r.poll(t);
+    const uint32_t t_ack = ident_and_ack(r, &t, R::kSend | R::kSetSerial, '6');
+    r.push(0x02, t++);
+    iec_feed(r, "ER0007\x03\x13", &t);
+    CHECK(r.poll(t_ack + 7100) == R::kSend && r.baud() == 19200 && r.fallbacks() == 0);
+  }
+
+  // Once a data line has arrived there is no fallback (lines are never delivered twice)
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.set_baud_fallback(true);
+    r.begin(R::Mode::kReadout, t);
+    r.poll(t);
+    ident_and_ack(r, &t, R::kSend | R::kSetSerial, '6');
+    r.push(0x02, t++);
+    CHECK(iec_feed(r, "1.8.0(1*kWh)\r\n", &t) & R::kLine);
+    CHECK(r.poll(t + 2100) == R::kFailed && r.error() == R::Error::kTimeout && r.fallbacks() == 0);
+  }
+
+  // Without set_baud_fallback() noise at the fast rate still goes back to 300 Bd in the same session
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.begin(R::Mode::kReadout, t);
+    r.poll(t);
+    const uint32_t t_ack = ident_and_ack(r, &t, R::kSend | R::kSetSerial, '6');
+    for (uint8_t b : kNoise) r.push(b, t++);
+    CHECK(r.poll(t + 2100) == R::kNone);  // repetition prepared, no break
+    CHECK(r.poll(t_ack + 7100) == R::kSetSerial && r.baud() == 300 && r.fallbacks() == 0);
+    CHECK(r.poll(t_ack + 7101) == R::kSend && r.tx(&n)[2] == '0' && r.data_baud_char() == '0');
+  }
+
+  // The total timeout covers all attempts
+  {
+    R r;
+    uint32_t t = 0;
+    r.set_max_baud_char('6');
+    r.set_baud_fallback(true);
+    r.set_total_timeout_ms(5000);
+    r.begin(R::Mode::kReadout, t);
+    r.poll(t);
+    ident_and_ack(r, &t, R::kSend | R::kSetSerial, '6');
+    for (uint8_t b : kNoise) r.push(b, t++);
+    CHECK(r.poll(t + 2100) == (R::kSend | R::kSetSerial));
+    CHECK(r.poll(5100) == R::kFailed && r.error() == R::Error::kTimeout);
+  }
+}
+
 int main() {
   test_aes();
   test_datetime();
@@ -1325,6 +1576,9 @@ int main() {
   test_reader_040();
   test_iec();
   test_iec_030();
+  test_iec_fallback();
+  test_version();
+  test_old_names();
   test_iec_040();
   printf("%d checks passed, %d failed\n", g_ok, g_fail);
   return g_fail ? 1 : 0;
