@@ -10,7 +10,7 @@
 //
 // Sequence (Siemens TD-351x user manual D23-510-1.02, section 5.2):
 //   300 Bd 7E1:  -> "/?!" CR LF            <- "/SAT6<identification>" CR LF
-//   kIdentOnly:  -> break (SOH B0 ETX BCC), done. Yields manufacturer and identification (part/serial number).
+//   kIdentOnly:  -> break (SOH B0 ETX BCC), done. Yields manufacturer and identification (manufacturer number).
 //   kReadout:    -> ACK "0" Z "0" CR LF (Z = baud rate), then switch to Z baud
 //                <- STX "0.0.0(...)" CR LF ... "!" CR LF ETX BCC  (billing data set, line by line)
 // Afterwards switch back to 9600 8E1 and reset the M-Bus reader. During the readout the meter sends no
@@ -53,12 +53,22 @@ class IecReader {
   // kFormat is no longer reported since 0.3.0 (an overlong line is truncated, see raw_line_truncated())
   enum class Error : uint8_t { kNone, kNoIdent, kTimeout, kBcc, kFormat, kMeterError };
 
-  // Highest wanted data baud rate as IEC code ('0'=300 ... '5'=9600, '6'=19200, '9'=115200).
-  // The meter only switches if the acknowledgement repeats exactly the code from its identification
-  // (Siemens manual 5.2.1; the TD-351x always reports '6' = 19200). So the code of the meter is used if it is
-  // not higher than this value, otherwise everything stays at 300 Bd. Default '0': always 300 Bd (proven,
-  // the billing data set then takes about 7 min). With '6' the TD-351x sends the data at 19200 Bd.
+  // Highest wanted data baud rate as IEC code ('0'=300 ... '5'=9600, '6'=19200, '9'=115200). The acknowledgement
+  // asks for the meter's own code from its identification if it is not higher than this value, else for this value.
+  // The Siemens manual 5.2.1 says the meter only switches if Z equals its own code, but a real TD-3511 (reports
+  // '6') also accepted '5' and sent the data at 9600 Bd. Default '0': always 300 Bd (proven, the billing data set
+  // then takes about 7 min). A TD-3511 sends the data set in about 26 s with '6' and 33 s with '5'; which rate
+  // works depends on the reading head (an ESP8266 AMIS reader head received 9600 but not 19200 from the meter).
   void set_max_baud_char(char z) { max_z_ = z; }
+  // Fall back to a lower rate if the reading head cannot receive the fast one (default off). If nothing readable
+  // arrives at the fast rate before the first data line (noise, silence, a block check error), the reader ends the
+  // session with a break sent at the fast rate (kSend | kSetSerial to 300 Bd), waits set_fallback_pause_ms() and
+  // starts over with the request at 300 Bd, now acknowledging with the next lower rate: above 9600 Bd -> 9600 Bd,
+  // 9600 Bd and below -> 300 Bd. The total timeout covers all attempts. data_baud_char() tells which rate
+  // delivered the data, e.g. to start with it next time. Lines already delivered are never read twice: once a data
+  // line has arrived there is no fallback.
+  void set_baud_fallback(bool on) { fallback_on_ = on; }
+  void set_fallback_pause_ms(uint32_t ms) { fallback_pause_ms_ = ms; }
   // How often the request is sent in total if the meter does not answer (default 4, i.e. at 0, 5, 10 and 15 s).
   // The TD-351x only wakes up its IEC mode with the first received character and answers only after it has given
   // up the M-Bus session (about 10 s), so the request has to be repeated (manual 5.2.12.2).
@@ -72,11 +82,13 @@ class IecReader {
   // How often the acknowledgement is sent if the meter answers it with an error telegram or sends no data
   // (default 3), and the time between two acknowledgements (default 7000 ms, like the original firmware).
   // After a switch to a faster baud rate a repetition first returns kSetSerial alone (back to 300 Bd) and is then
-  // sent as ACK 0 0 0 at 300 Bd.
+  // sent as ACK 0 0 0 at 300 Bd (with set_repeat_fast_ack() and set_baud_fallback() see there).
   void set_ack_tries(uint8_t n) { ack_tries_ = n ? n : 1; }
   // EXPERIMENTAL: repeat a refused acknowledgement with the fast baud rate code too instead of ACK 0 0 0
   // (default off). A real TD-351x always refuses the first acknowledgement, so without this a readout never runs
-  // faster than 300 Bd there.
+  // faster than 300 Bd there. If the refusal arrives as a readable error telegram at the fast rate (a real TD-3511
+  // sends ER0007 at 19200 Bd), the meter has switched already and the repetition is sent at the fast rate without
+  // kSetSerial; otherwise (silence or noise) it is sent at 300 Bd like the first one.
   void set_repeat_fast_ack(bool on) { repeat_fast_ = on; }
   void set_ack_retry_ms(uint32_t ms) { ack_retry_ms_ = ms; }
   // Readout without acknowledgement (manual fig. 5-1): after the identification nothing is sent, the meter sends
@@ -131,29 +143,47 @@ class IecReader {
   const char *manufacturer() const { return manufacturer_; }
   char baud_char() const { return ident_z_; }
   const char *identification() const { return ident_; }
+  // IEC code of the rate the data was acknowledged with ('0' = 300 Bd), 0 before the first acknowledgement.
+  // After kDone the rate that delivered the data set.
+  char data_baud_char() const { return ack_z_; }
+  // How often the readout fell back to a lower rate since begin() (set_baud_fallback())
+  uint8_t fallbacks() const { return fallbacks_; }
   // Error code of an error telegram from the meter, e.g. "ER0007" (manual 5.2.11), else empty
   const char *meter_error() const { return meter_error_; }
-  // Meter (serial) number: the identification. Register 0.0.0 of the billing data set is NOT the same number on
-  // a real TD-3511 (it held a different device address there), so it is only available as device_address().
+  // A real TD-3511 carries two numbers (checked against its front plate, 2026-12-12):
+  // - manufacturer_number(): the identification, e.g. "3511C01200123456" = Siemens number G23-511-C.01/200-123456 on
+  //   the rating plate (also register 0.0.1 of the billing data set). Available after every readout, also kIdentOnly.
+  // - inventory_number(): register 0.0.0 of the billing data set, e.g. "000123456" = INV.NR. 000.123.456 of the grid
+  //   operator; the legend on the meter calls 0.0.0 "Serialnummer". Only after a billing readout (Mode::kReadout),
+  //   else empty. It is also the device address for a request "/?<address>!".
+  const char *manufacturer_number() const { return ident_; }
+  const char *inventory_number() const { return inventory_number_; }
+  // Old names: serial_number() is the identification (manufacturer_number()), device_address() is 0.0.0
+  // (inventory_number()). "Serial number" is ambiguous on this meter, so both are deprecated.
+  [[deprecated("ambiguous: use manufacturer_number() (identification) or inventory_number() (register 0.0.0)")]]
   const char *serial_number() const { return ident_; }
-  // Register 0.0.0 (device address) from the billing data set, empty if the data set had none (or kIdentOnly)
-  const char *device_address() const { return device_address_; }
+  [[deprecated("use inventory_number() (register 0.0.0)")]]
+  const char *device_address() const { return inventory_number_; }
   // Up to 0.4.1 serial_number() preferred 0.0.0; now it is always the identification, so this is always false.
-  // Use device_address() to get 0.0.0.
-  [[deprecated("serial_number() is always the identification; use device_address() for register 0.0.0")]]
+  [[deprecated("serial_number() is always the identification; use inventory_number() for register 0.0.0")]]
   bool serial_from_data() const { return false; }
 
   static uint32_t baud_for_char(char z);
 
  private:
-  enum class State : uint8_t { kIdle, kWaitIdent, kSendAck, kWaitStx, kData, kWaitBcc };
+  enum class State : uint8_t { kIdle, kWaitIdent, kSendAck, kWaitStx, kData, kWaitBcc, kBreak };
   uint8_t fail_(Error e);
+  uint8_t give_up_(Error e, uint32_t now_ms);
+  uint8_t fallback_(uint32_t now_ms);
+  bool can_fall_back_() const;
+  void start_session_(uint32_t now_ms);
+  void set_break_();
   uint8_t finish_ident_(uint32_t now_ms);
   uint8_t handle_data_line_();
-  uint8_t end_of_data_();
+  uint8_t end_of_data_(uint32_t now_ms);
   uint8_t data_line_();
   uint8_t ack_due_(uint32_t now_ms);
-  uint8_t repeat_ack_();
+  uint8_t repeat_ack_(uint32_t now_ms);
   bool can_repeat_ack_() const;
   void set_tx_(const char *s);
 
@@ -161,6 +191,11 @@ class IecReader {
   Mode mode_ = Mode::kReadout;
   Error error_ = Error::kNone;
   char max_z_ = '0';
+  char cur_max_z_ = '0';  // max_z_, lowered by a fallback
+  char ack_z_ = 0;        // code of the last acknowledgement
+  bool fallback_on_ = false;
+  uint8_t fallbacks_ = 0;
+  uint32_t fallback_pause_ms_ = 2000;
   uint8_t request_tries_ = 4;
   uint32_t request_interval_ms_ = 5000;
   uint32_t reply_delay_ms_ = 700;
@@ -172,6 +207,7 @@ class IecReader {
   bool repeat_fast_ = false;
   bool no_stx_ = false;     // data block started without STX (no block check)
   bool uart_fast_ = false;  // the caller's UART is at a data baud rate above 300 Bd
+  bool stay_fast_ = false;  // repeat the acknowledgement at the fast rate (the meter refused it there)
   bool skip_echo_ = false;  // ignoring an echo of our acknowledgement up to LF
   bool err_line_ = false;   // the last line was an error telegram
   bool truncated_ = false;  // the current data line is longer than buf_
@@ -199,7 +235,7 @@ class IecReader {
   char manufacturer_[4] = {0};
   char ident_z_ = 0;
   char ident_[33] = {0};
-  char device_address_[33] = {0};
+  char inventory_number_[33] = {0};
   IecLine line_;
 };
 

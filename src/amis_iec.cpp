@@ -80,11 +80,76 @@ void IecReader::set_tx_(const char *s) {
   memcpy(tx_, s, tx_len_);
 }
 
+void IecReader::set_break_() {
+  // Break: SOH B 0 ETX BCC (BCC = XOR over "B0" ETX), ends the session (manual 5.2.10)
+  const uint8_t brk[5] = {kSoh, 'B', '0', kEtx, static_cast<uint8_t>('B' ^ '0' ^ kEtx)};
+  memcpy(tx_, brk, sizeof(brk));
+  tx_len_ = sizeof(brk);
+}
+
 void IecReader::abort() { state_ = State::kIdle; }
 
-uint8_t IecReader::repeat_ack_() {
+bool IecReader::can_fall_back_() const {
+  // only for an acknowledgement at a fast rate that has not delivered a data line yet
+  return fallback_on_ && uart_fast_ && mode_ == Mode::kReadout && send_ack_ && lines_in_block_ == 0 && ack_z_ > '0';
+}
+
+uint8_t IecReader::fallback_(uint32_t now_ms) {
+  // Nothing readable at the fast rate: this reading head cannot receive it. End the session with a break, sent at
+  // the fast rate the meter is at now, then start over at 300 Bd and acknowledge with the next lower rate.
+  cur_max_z_ = (ack_z_ > '5') ? '5' : '0';
+  if (fallbacks_ < 0xFF) fallbacks_++;
+  set_break_();
+  uart_fast_ = false;
+  stay_fast_ = false;
+  baud_ = 300;
+  len_ = 0;
+  state_ = State::kBreak;
+  state_ms_ = now_ms;
+  wait_ms_ = fallback_pause_ms_;
+  return static_cast<uint8_t>(kSend | kSetSerial);
+}
+
+uint8_t IecReader::give_up_(Error e, uint32_t now_ms) {
+  if (can_fall_back_()) return fallback_(now_ms);
+  return fail_(e);
+}
+
+void IecReader::start_session_(uint32_t now_ms) {
+  manufacturer_[0] = 0;
+  ident_[0] = 0;
+  ident_z_ = 0;
+  ack_z_ = 0;
+  meter_error_[0] = 0;
+  requests_sent_ = 0;
+  acks_sent_ = 1;
+  uart_fast_ = false;
+  stay_fast_ = false;
+  skip_echo_ = false;
+  err_line_ = false;
+  truncated_ = false;
+  raw_truncated_ = false;
+  lines_in_block_ = 0;
+  verified_ = false;
+  len_ = 0;
+  baud_ = 300;
+  state_ms_ = last_rx_ms_ = ack_ms_ = now_ms;
+  // Request "/?<address>!" CR LF
+  char req[40] = "/?";
+  strncat(req, address_, sizeof(req) - 6);
+  strcat(req, "!\r\n");
+  set_tx_(req);
+  state_ = State::kWaitIdent;
+}
+
+uint8_t IecReader::repeat_ack_(uint32_t now_ms) {
   // The meter refused the acknowledgement (a real TD-351x answers the first one with ER0007): send it again
-  // ack_retry_ms_ after the previous one, still in the same session, like the original firmware does
+  // ack_retry_ms_ after the previous one, still in the same session, like the original firmware does.
+  // A readable error telegram while the UART is at the fast rate means the meter has switched already: a real
+  // TD-3511 answers ACK 0 6 0 with ER0007 at 19200 Bd. Then the repetition is sent at that rate too.
+  // An unreadable answer at the fast rate means this head cannot receive it: fall back at once (if enabled).
+  if (meter_error_[0] == 0 && can_fall_back_()) return fallback_(now_ms);
+  stay_fast_ = repeat_fast_ && uart_fast_ && meter_error_[0] != 0;
   acks_sent_++;
   meter_error_[0] = 0;
   len_ = 0;
@@ -104,31 +169,13 @@ uint8_t IecReader::begin(Mode mode, uint32_t now_ms) {
   if (active()) return kNone;  // a readout is running: leave it alone
   mode_ = mode;
   error_ = Error::kNone;
-  manufacturer_[0] = 0;
-  ident_[0] = 0;
-  ident_z_ = 0;
-  meter_error_[0] = 0;
-  requests_sent_ = 0;
-  acks_sent_ = 1;
-  uart_fast_ = false;
-  skip_echo_ = false;
-  err_line_ = false;
-  truncated_ = false;
-  raw_truncated_ = false;
+  cur_max_z_ = max_z_;
+  fallbacks_ = 0;
   truncated_lines_ = 0;
-  lines_in_block_ = 0;
-  verified_ = false;
-  device_address_[0] = 0;
+  inventory_number_[0] = 0;
   memset(&line_, 0, sizeof(line_));
-  len_ = 0;
-  baud_ = 300;
-  start_ms_ = state_ms_ = last_rx_ms_ = ack_ms_ = now_ms;
-  // Request "/?<address>!" CR LF
-  char req[40] = "/?";
-  strncat(req, address_, sizeof(req) - 6);
-  strcat(req, "!\r\n");
-  set_tx_(req);
-  state_ = State::kWaitIdent;
+  start_ms_ = now_ms;
+  start_session_(now_ms);
   return kSetSerial;  // the request is sent by the next poll(), after the switch to 300 Bd
 }
 
@@ -139,10 +186,7 @@ uint8_t IecReader::finish_ident_(uint32_t now_ms) {
   ident_z_ = buf_[4];
   copy_trim(ident_, sizeof(ident_), buf_ + 5, len_ - 5);
   if (mode_ == Mode::kIdentOnly) {
-    // Break: SOH B 0 ETX BCC (BCC = XOR over "B0" ETX), so the meter does not keep sending at 300 Bd
-    const uint8_t brk[5] = {kSoh, 'B', '0', kEtx, static_cast<uint8_t>('B' ^ '0' ^ kEtx)};
-    memcpy(tx_, brk, sizeof(brk));
-    tx_len_ = sizeof(brk);
+    set_break_();  // so the meter does not keep sending at 300 Bd
   } else if (!send_ack_) {
     // Readout without acknowledgement (manual 5.2.2, fig. 5-1): the meter sends the data at 300 Bd by itself
     baud_ = 300;
@@ -151,12 +195,15 @@ uint8_t IecReader::finish_ident_(uint32_t now_ms) {
     skip_echo_ = false;
     return kNone;
   } else {
-    // The meter only switches if Z equals the code from its identification (manual 5.2.1), so either that
-    // code or '0' (300 Bd), never something in between
+    // The meter's own code, or the lower limit set by the caller (or by a fallback). The Siemens manual 5.2.1 says the
+    // meter only switches if Z equals the code from its identification, but a real TD-3511 (reports '6') also
+    // accepted '5' and sent the data at 9600 Bd.
     char z = '0';
-    if (baud_for_char(ident_z_) != 0 && baud_for_char(max_z_) != 0 && ident_z_ <= max_z_) z = ident_z_;
+    if (baud_for_char(ident_z_) != 0 && baud_for_char(cur_max_z_) != 0)
+      z = (ident_z_ <= cur_max_z_) ? ident_z_ : cur_max_z_;
     const char ack[7] = {static_cast<char>(kAckChar), '0', z, '0', '\r', '\n', 0};
     set_tx_(ack);
+    ack_z_ = z;
     baud_ = baud_for_char(z);
   }
   state_ = State::kSendAck;
@@ -196,9 +243,9 @@ uint8_t IecReader::handle_data_line_() {
     char *close2 = strchr(close + 2, ')');
     if (close2) copy_trim(line_.extra, sizeof(line_.extra), close + 2, static_cast<size_t>(close2 - close - 2));
   }
-  if (strcmp(line_.obis, "0.0.0") == 0) {  // device address (not the meter number on a TD-3511)
-    strncpy(device_address_, line_.value, sizeof(device_address_) - 1);
-    device_address_[sizeof(device_address_) - 1] = 0;
+  if (strcmp(line_.obis, "0.0.0") == 0) {  // inventory number of the grid operator ("Serialnummer" on the meter)
+    strncpy(inventory_number_, line_.value, sizeof(inventory_number_) - 1);
+    inventory_number_[sizeof(inventory_number_) - 1] = 0;
   }
   return kLine;
 }
@@ -222,12 +269,26 @@ uint8_t IecReader::data_line_() {
 }
 
 uint8_t IecReader::ack_due_(uint32_t now_ms) {
+  if (uart_fast_ && stay_fast_) {
+    // The meter refused the acknowledgement at the fast rate: repeat it there, the UART stays as it is
+    stay_fast_ = false;
+    state_ = State::kWaitStx;
+    state_ms_ = now_ms;
+    ack_ms_ = now_ms;
+    skip_echo_ = false;
+    return kSend;
+  }
   if (uart_fast_) {
-    // The UART is still at the data baud rate of the previous acknowledgement, but the meter answers a refused
-    // or ignored one at 300 Bd: switch back first and repeat it for 300 Bd (Z = '0', tx_ = ACK 0 Z 0 CR LF)
+    // The UART is still at the data baud rate of the previous acknowledgement, but the meter did not answer
+    // there (or only with noise): with the fallback enabled try the next lower rate in a new session, else switch
+    // back first and repeat it for 300 Bd (Z = '0', tx_ = ACK 0 Z 0 CR LF)
+    if (can_fall_back_()) return fallback_(now_ms);
     uart_fast_ = false;
     baud_ = 300;
-    if (!repeat_fast_) tx_[2] = '0';  // else ask for the fast rate again (sent at 300 Bd like the first one)
+    if (!repeat_fast_) {
+      tx_[2] = '0';  // else ask for the fast rate again (sent at 300 Bd like the first one)
+      ack_z_ = '0';
+    }
     state_ = State::kSendAck;
     state_ms_ = now_ms;
     wait_ms_ = 0;
@@ -248,9 +309,9 @@ bool IecReader::can_repeat_ack_() const {
   return send_ack_ && acks_sent_ < ack_tries_ && lines_in_block_ == 0;
 }
 
-uint8_t IecReader::end_of_data_() {
-  if (meter_error_[0] && can_repeat_ack_()) return repeat_ack_();
-  if (meter_error_[0]) return fail_(Error::kMeterError);
+uint8_t IecReader::end_of_data_(uint32_t now_ms) {
+  if (meter_error_[0] && can_repeat_ack_()) return repeat_ack_(now_ms);
+  if (meter_error_[0]) return give_up_(Error::kMeterError, now_ms);
   state_ = State::kIdle;
   return kDone;
 }
@@ -292,7 +353,8 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
       return kNone;
 
     case State::kSendAck:
-      return kNone;  // the meter should be silent now
+    case State::kBreak:
+      return kNone;  // the meter should be silent now (or sends the rest of something we cannot read)
 
     case State::kWaitStx:
       // STX first: an echo (or a noise byte taken for one) must not swallow the start of the data block
@@ -301,6 +363,7 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
         bcc_ = 0;
         len_ = 0;
         no_stx_ = false;
+        verified_ = false;  // a refused block before (e.g. ER0007 with a good block check) does not count
         truncated_ = false;
         skip_echo_ = false;
         lines_in_block_ = 0;
@@ -324,6 +387,7 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
       bcc_ = 0;
       len_ = 0;
       no_stx_ = true;
+      verified_ = false;  // no block check without STX, even if a refused block before had a good one
       truncated_ = false;
       lines_in_block_ = 0;
       [[fallthrough]];  // process this character as data
@@ -356,11 +420,11 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
       if (!no_stx_ && static_cast<uint8_t>(c) != (bcc_ & 0x7F)) {
         // A block without data lines is the answer to our acknowledgement, e.g. "ER0007" with a lost first
         // character: treat it like a refused acknowledgement
-        if (can_repeat_ack_()) return repeat_ack_();
-        return fail_(Error::kBcc);
+        if (can_repeat_ack_()) return repeat_ack_(now_ms);
+        return give_up_(Error::kBcc, now_ms);
       }
       verified_ = !no_stx_;
-      return end_of_data_();
+      return end_of_data_(now_ms);
 
     case State::kIdle:
       break;
@@ -404,14 +468,21 @@ uint8_t IecReader::poll(uint32_t now_ms) {
         return kSend | kDone;
       }
       return ack_due_(now_ms);
+    case State::kBreak:
+      if (in_state < wait_ms_) break;
+      // the meter has ended the session: start over, the request goes out now
+      start_session_(now_ms);
+      requests_sent_ = 1;
+      return kSend;
     case State::kWaitStx:
       if (!send_ack_) {
         if (in_state > kStxTimeoutMs) return fail_(Error::kTimeout);
       } else if (acks_sent_ >= ack_tries_) {
         const uint32_t wait = ack_retry_ms_ > kMinDataWaitMs ? ack_retry_ms_ : kMinDataWaitMs;
-        if (in_state > wait) return fail_(Error::kTimeout);
+        if (in_state > wait) return give_up_(Error::kTimeout, now_ms);
       } else if (in_state > ack_retry_ms_) {
         acks_sent_++;  // no data after the acknowledgement: send it again (like the original firmware)
+        stay_fast_ = false;
         return ack_due_(now_ms);
       }
       break;
@@ -419,14 +490,14 @@ uint8_t IecReader::poll(uint32_t now_ms) {
       if (static_cast<uint32_t>(now_ms - last_rx_ms_) > kCharTimeoutMs) {
         // Silence before the first data line: no data block, e.g. a refusal sent at 300 Bd while the UART is at the
         // fast rate (it looks like a few garbage bytes, one of them can look like STX). Repeat the acknowledgement.
-        if (can_repeat_ack_()) return repeat_ack_();
-        return fail_(Error::kTimeout);
+        if (can_repeat_ack_()) return repeat_ack_(now_ms);
+        return give_up_(Error::kTimeout, now_ms);
       }
       break;
     case State::kWaitBcc:
       // the block check character is optional (manual 5.2.8): after ETX without BCC the data is complete, but
       // not verified
-      if (static_cast<uint32_t>(now_ms - last_rx_ms_) > kCharTimeoutMs) return end_of_data_();
+      if (static_cast<uint32_t>(now_ms - last_rx_ms_) > kCharTimeoutMs) return end_of_data_(now_ms);
       break;
     case State::kIdle:
       break;

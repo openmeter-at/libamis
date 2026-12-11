@@ -42,7 +42,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
       const amis::IecLine &l = r.line();
       sink = sink + strlen(l.obis) + strlen(l.value) + strlen(l.unit) + strlen(l.extra);
     }
-    sink = sink + strlen(r.identification()) + strlen(r.serial_number()) + strlen(r.device_address()) +
+    sink = sink + strlen(r.identification()) + strlen(r.manufacturer_number()) + strlen(r.inventory_number()) +
            strlen(r.meter_error()) + strlen(r.manufacturer());
     if (a & (amis::IecReader::kDone | amis::IecReader::kFailed)) {
       sink = sink + strlen(amis::error_str(r.error()));
