@@ -358,7 +358,7 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
 
     case State::kWaitStx:
       // STX first: an echo (or a noise byte taken for one) must not swallow the start of the data block
-      if (byte == kStx || c == kStx) {
+      if (c == kStx) {
         state_ = State::kData;
         bcc_ = 0;
         len_ = 0;
@@ -366,6 +366,7 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
         verified_ = false;  // a refused block before (e.g. ER0007 with a good block check) does not count
         truncated_ = false;
         skip_echo_ = false;
+        probe_line_ = false;
         lines_in_block_ = 0;
         return kNone;
       }
@@ -380,7 +381,8 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
       }
       // A real TD-351x sends the data set after a repeated acknowledgement without STX, starting directly
       // with "F.F(". Take it as data (only then, or without acknowledgement); there is no defined start for
-      // the block check character then.
+      // the block check character then. The first line only counts if it has a "(": an echo of a repeated
+      // acknowledgement at the fast rate can lose its ACK character, the rest ("0Z0") is no data line.
       if (send_ack_ && acks_sent_ < 2) return kNone;
       if (c <= ' ' || c >= 0x7F || c == '/' || c == '!') return kNone;
       state_ = State::kData;
@@ -389,6 +391,7 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
       no_stx_ = true;
       verified_ = false;  // no block check without STX, even if a refused block before had a good one
       truncated_ = false;
+      probe_line_ = true;
       lines_in_block_ = 0;
       [[fallthrough]];  // process this character as data
 
@@ -403,6 +406,15 @@ uint8_t IecReader::push(uint8_t byte, uint32_t now_ms) {
         return r;
       }
       if (c == '\n') {
+        if (probe_line_) {
+          probe_line_ = false;
+          if (!truncated_ && !memchr(buf_, '(', len_)) {
+            // no data line (see kWaitStx): wait for the data again
+            len_ = 0;
+            state_ = State::kWaitStx;
+            return kNone;
+          }
+        }
         const uint8_t r = (len_ > 0) ? data_line_() : static_cast<uint8_t>(kNone);
         len_ = 0;
         truncated_ = false;

@@ -313,7 +313,8 @@ uint8_t Reader::handle_long_() {
 
   const uint8_t c = buf_[4], a = buf_[5];
   uint8_t st = kNothing;
-  const bool snd_ud = (c & 0x4F) == 0x43;  // 0x53 / 0x73 (FCB toggles)
+  const bool snd_ud = (c & 0xCF) == 0x43;  // 0x53 / 0x73 (FCB toggles, bit 7 is reserved and 0)
+  // Only frames to our address are acknowledged, but every frame is decoded: a second head can listen in.
   if (snd_ud && (a == address_ || a == kAddrBroadcastReply)) {
     st |= kSendAck;  // every formally valid frame is acknowledged, even if its content does not fit
     AMIS_COUNT(acks);

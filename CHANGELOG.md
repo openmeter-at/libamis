@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1 – 2026-12-13
+
+### Fixed
+
+- `IecReader`: with `set_repeat_fast_ack()` the optical echo of the repeated acknowledgement can arrive at the
+  fast rate without its ACK character (`050` CR LF at 9600 Bd, seen with an ESP8266 head at a real TD-3511).
+  It was delivered as the first raw data line. In a block without STX the first line now only counts as data if
+  it has a `(`; otherwise the reader waits for the data again.
+- `Reader`: a long frame with bit 7 of the C field set is no SND_UD and is no longer acknowledged (EN 13757-2:
+  the bit is reserved and 0). A real AMIS meter never sends one.
+
+### Documentation
+
+- `Reader::set_replay_check()`: the last meter time is only kept in RAM, so after a restart one replayed frame
+  can get through.
+- `Reader`: frames to other addresses are decoded on purpose (a second head can listen in), only the
+  acknowledgement depends on the address.
+
 ## 0.6.0 – 2026-12-12
 
 ### Changed

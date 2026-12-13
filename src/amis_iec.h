@@ -209,6 +209,7 @@ class IecReader {
   bool uart_fast_ = false;  // the caller's UART is at a data baud rate above 300 Bd
   bool stay_fast_ = false;  // repeat the acknowledgement at the fast rate (the meter refused it there)
   bool skip_echo_ = false;  // ignoring an echo of our acknowledgement up to LF
+  bool probe_line_ = false;  // first line of a block without STX: only data if it has a "("
   bool err_line_ = false;   // the last line was an error telegram
   bool truncated_ = false;  // the current data line is longer than buf_
   bool raw_truncated_ = false;  // the last raw line was truncated

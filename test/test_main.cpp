@@ -1126,6 +1126,39 @@ static void test_iec_040() {
     a = r.poll(ack + 14301);
     CHECK(a == (amis::IecReader::kSend | amis::IecReader::kSetSerial) && r.baud() == 19200);
   }
+  // Echo of the repeated acknowledgement at 9600 Bd without its ACK character ("050" CR LF), then the data
+  // without STX: the echo is no data line (seen with an ESP8266 head at a real TD-3511)
+  {
+    amis::IecReader r;
+    r.set_max_baud_char('5');
+    r.set_repeat_fast_ack(true);
+    uint32_t t = 0;
+    r.begin(amis::IecReader::Mode::kReadout, t);
+    r.poll(t);
+    iec_feed(r, "/SAT6TEST000000000001\r\n", &t);
+    t += 800;
+    r.poll(t);
+    const uint32_t ack = t;
+    t += 50;
+    iec_block(r, "ER0007", &t);
+    uint8_t a = r.poll(ack + 7100);
+    CHECK(a == amis::IecReader::kSend && r.baud() == 9600);
+    t = ack + 7110;
+    int raw = 0;
+    bool first_ff = false;
+    a = 0;
+    for (const char *p = "050\r\nF.F(00000000)\r\n1.8.0(001234.567*kWh)\r\n\x03"; *p; p++) {
+      const uint8_t s = r.push(static_cast<uint8_t>(*p), t++);
+      if (s & amis::IecReader::kRawLine) {
+        if (raw == 0) first_ff = !strcmp(r.raw_line(), "F.F(00000000)");
+        raw++;
+      }
+      a |= s;
+    }
+    t += 2100;
+    a |= r.poll(t);
+    CHECK(raw == 2 && first_ff && (a & amis::IecReader::kDone));
+  }
   // A refusal sent at 300 Bd seen at 19200 Bd: a few garbage bytes, one like STX, then silence -> repeat
   {
     amis::IecReader r;
@@ -1341,6 +1374,7 @@ static void test_reader_040() {
         {0x53, 0xFE, 0x5B, 0x0000, e18, sizeof(e18), true, amis::Error::kNone},   // broadcast with reply
         {0x53, 0x01, 0x5B, 0x0000, e18, sizeof(e18), false, amis::Error::kNone},  // other address: no E5
         {0x08, 0xF0, 0x5B, 0x0000, e18, sizeof(e18), false, amis::Error::kNone},  // RSP_UD: no E5
+        {0xD3, 0xF0, 0x5B, 0x0000, e18, sizeof(e18), false, amis::Error::kNone},  // bit 7 set: no SND_UD, no E5
     };
     for (const Case &k : cases) {
       const size_t n = build_frame(f, k.c, k.a, k.ci, k.cfg, 0x01, k.d, k.n);

@@ -186,7 +186,9 @@ class Reader {
   // newer than that of the last accepted reading; an older or equal one gives Error::kReplay (still with E5).
   // This stops replays of recorded frames. A reading with an invalid time is not checked. If the meter clock is
   // set back, readings stop until the meter time passes the last accepted one (or until reset_replay_check(),
-  // set_key() or a restart).
+  // set_key() or a restart). The last time is only kept in RAM: after a restart the first reading is accepted
+  // whatever its time (one replayed frame gets through, the next real one replaces it). Keep it across restarts
+  // yourself if that matters.
   void set_replay_check(bool on) { replay_check_ = on; }
   void reset_replay_check() { have_time_ = false; }
 
